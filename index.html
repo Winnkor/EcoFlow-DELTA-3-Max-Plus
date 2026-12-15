@@ -97,6 +97,10 @@ input:focus, select:focus { border-color: var(--ink); outline: none; box-shadow:
 .msg.bad { color: var(--bad); }
 .msg.ok { color: var(--ink); }
 details.help { border-top: 1px solid var(--rule); padding-top: 12px; }
+.view-opts { display: grid; gap: 12px; border-top: 1px solid var(--rule); padding-top: 16px; }
+.view-opts h3 { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.check { display: inline-flex; align-items: center; gap: 12px; font-size: 16px; line-height: 1.35; cursor: pointer; justify-self: start; }
+.check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--out); cursor: pointer; }
 details.help summary, details.fold summary { cursor: pointer; color: var(--ink); font-weight: 600; padding-block: 6px; }
 details.help .body { display: grid; gap: 12px; padding: 8px 0 4px; color: var(--ink-2); max-width: 70ch; }
 details.help ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
@@ -121,6 +125,11 @@ details.help ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 
 .bat { text-align: center; justify-items: center; }
 .soc { font-size: clamp(84px, calc(9.5 * var(--vw)), 132px); font-weight: 300; line-height: 1.05; letter-spacing: -.02em; white-space: nowrap; margin-top: -6px; }
+/* seven-segment digits (drawn by the page script), as tall as capital letters, pure green in every theme */
+.soc .seg { height: .74em; width: auto; vertical-align: baseline; overflow: visible; color: #00ff00; forced-color-adjust: none; }
+.seg path { fill: currentColor; }
+.seg .off { opacity: .14; } /* unlit segments, only when switched on in the settings */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cell { position: relative; width: min(100%, 340px); height: 54px; margin-right: 10px; border: 2px solid var(--ink-2); border-radius: 9px; padding: 4px; }
 .cell::after { content: ""; position: absolute; right: -10px; top: 15px; width: 6px; height: 20px; border-radius: 0 4px 4px 0; background: var(--ink-2); }
 /* --charge (set by the page script) runs from green when full to red at the lower charge limit */
@@ -347,6 +356,11 @@ footer { padding-block: 26px 40px; color: var(--ink-2); font-size: 14px; display
         <p>Станцію треба один раз додати в застосунок EcoFlow — тоді вона «знає» твій обліковий запис.</p>
       </div>
     </details>
+    <div class="view-opts">
+      <h3>Вигляд</h3>
+      <label class="check"><input type="checkbox" id="optGhost"> Показувати непідсвічені сегменти в цифрах заряду</label>
+      <label class="check"><input type="checkbox" id="optUpright"> Цифри заряду без нахилу</label>
+    </div>
   </section>
 
   <main id="dash">
@@ -921,7 +935,7 @@ const EF = (() => {
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const VERSION = '1.15';
+  const VERSION = '1.19';
   const LS_SET = 'ef-d3mp-settings', LS_HIST = 'ef-d3mp-history';
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -971,7 +985,7 @@ const EF = (() => {
     digitCells = max - Math.min(...w) > 0.5;
     if (digitCells) document.documentElement.style.setProperty('--dg', (max / 100).toFixed(4) + 'em');
   }
-  const STEADY = '#inTotal .num, #outTotal .num, #soc .num, #remain, #remainNote, #battMode, #outNote, #fresh, ' +
+  const STEADY = '#inTotal .num, #outTotal .num, #remain, #remainNote, #battMode, #outNote, #fresh, ' +
     '#inPorts .v, #outPorts .v, #cutsList dd, #facts dd, #histSum';
   function steadyDigits(sel) {
     if (!digitCells) return;
@@ -989,6 +1003,54 @@ const EF = (() => {
     }
   }
   const setNum = (id, text) => { $(id).querySelector('.num').textContent = text; };
+
+  /* ---------- charge in seven-segment digits ---------- */
+  // The charge is drawn like the digits of an electronic clock, slightly slanted. Segments meet at the outer
+  // corners along a diagonal, like a picture frame, so the corners stay square; in the middle three segments
+  // meet in points. In the settings the slant can be switched off, and unlit segments can be shown faintly
+  // (off by default). The number is also kept as hidden text for screen readers.
+  const SEG_ON = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '–': 'g' };
+  const SEG = { w: 54, h: 100, t: 10.5, gap: 2.2, step: 64, slant: 0.07 };  // slant: sideways shift per unit of height
+  const VIEW_KEY = 'ef-d3mp-view';
+  const view = (() => {
+    const base = { ghost: false, upright: false };
+    try { return Object.assign(base, JSON.parse(localStorage.getItem(VIEW_KEY)) || {}); } catch (e) { return base; }
+  })();
+  const SEG_PATH = (() => {
+    const W = SEG.w, H = SEG.h, T = SEG.t, h = T / 2, M = H / 2, k = SEG.gap / 2 * Math.SQRT2;
+    const p = (pts) => 'M' + pts.map((q) => q.map((v) => +v.toFixed(2)).join(',')).join('L') + 'Z';
+    return {
+      a: p([[k, 0], [W - k, 0], [W - T - k, T], [T + k, T]]),
+      d: p([[T + k, H - T], [W - T - k, H - T], [W - k, H], [k, H]]),
+      g: p([[h + k, M], [T + k, M - h], [W - T - k, M - h], [W - h - k, M], [W - T - k, M + h], [T + k, M + h]]),
+      f: p([[0, k], [T, T + k], [T, M - h - k], [h, M - k], [0, M - h - k]]),
+      b: p([[W, k], [W, M - h - k], [W - h, M - k], [W - T, M - h - k], [W - T, T + k]]),
+      e: p([[0, M + h + k], [h, M + k], [T, M + h + k], [T, H - T - k], [0, H - k]]),
+      c: p([[W, M + h + k], [W, H - k], [W - T, H - T - k], [W - T, M + h + k], [W - h, M + k]]),
+    };
+  })();
+  function segDigits(text) {
+    const chars = [...String(text)].filter((ch) => SEG_ON[ch] != null);
+    const slant = view.upright ? 0 : SEG.slant, n = Math.max(1, chars.length), lean = SEG.h * slant;
+    const skew = slant ? ' skewX(' + (-Math.atan(slant) * 180 / Math.PI).toFixed(3) + ')' : '';
+    let body = '';
+    chars.forEach((ch, i) => {
+      body += '<g transform="translate(' + (i * SEG.step + lean) + ' 0)' + skew + '">';
+      for (const s of 'abcdefg') {
+        const on = SEG_ON[ch].includes(s);
+        if (on || view.ghost) body += '<path' + (on ? '' : ' class="off"') + ' d="' + SEG_PATH[s] + '"/>';
+      }
+      body += '</g>';
+    });
+    const w = (n - 1) * SEG.step + SEG.w + lean;
+    return '<svg class="seg" viewBox="0 0 ' + w.toFixed(1) + ' ' + SEG.h + '" aria-hidden="true">' + body + '</svg>';
+  }
+  let socShown = null;
+  function setSoc(text) {
+    if (text === socShown) return;
+    socShown = text;
+    $('soc').querySelector('.num').innerHTML = segDigits(text) + '<span class="sr">' + text + '</span>';
+  }
 
   /* ---------- journal ---------- */
   const logLines = [];
@@ -1290,7 +1352,7 @@ const EF = (() => {
     const d = derive();
     const has = Object.keys(st).length > 0;
     // battery
-    setNum('soc', d.soc == null ? '–' : nf0.format(Math.floor(d.soc + 1e-6)));
+    setSoc(d.soc == null ? '–' : String(Math.floor(d.soc + 1e-6)));
     const cell = $('cell');
     if (d.soc == null) cell.style.removeProperty('--charge');
     else cell.style.setProperty('--charge', chargeColor(d.soc, d.minSoc, d.maxSoc));
@@ -1575,6 +1637,16 @@ const EF = (() => {
   }
   function closeSetup() { $('setup').hidden = true; $('btnSettings').setAttribute('aria-expanded', 'false'); }
   $('btnSettings').addEventListener('click', () => ($('setup').hidden ? openSetup() : closeSetup()));
+  // look of the page: applies at once and is kept in this browser
+  for (const [id, key] of [['optGhost', 'ghost'], ['optUpright', 'upright']]) {
+    $(id).checked = view[key];
+    $(id).addEventListener('change', (e) => {
+      view[key] = e.target.checked;
+      try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch (err) { /* not kept, still applies now */ }
+      socShown = null;
+      render();
+    });
+  }
   $('sn').addEventListener('input', () => { const p = $('sn').selectionStart; $('sn').value = $('sn').value.toUpperCase(); $('sn').setSelectionRange(p, p); });
   function readSetup() {
     const uid = $('uid').value.replace(/\s+/g, ''), sn = $('sn').value.replace(/\s+/g, '').toUpperCase();
