@@ -129,7 +129,6 @@ details.help ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .soc .seg { height: .74em; width: auto; vertical-align: baseline; overflow: visible; color: #00ff00; forced-color-adjust: none; }
 .seg path { fill: currentColor; }
 .seg .off { opacity: .14; } /* unlit segments, only when switched on in the settings */
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cell { position: relative; width: min(100%, 340px); height: 54px; margin-right: 10px; border: 2px solid var(--ink-2); border-radius: 9px; padding: 4px; }
 .cell::after { content: ""; position: absolute; right: -10px; top: 15px; width: 6px; height: 20px; border-radius: 0 4px 4px 0; background: var(--ink-2); }
 /* --charge (set by the page script) runs from green when full to red at the lower charge limit */
@@ -380,7 +379,7 @@ footer { padding-block: 26px 40px; color: var(--ink-2); font-size: 14px; display
       </svg>
       <div class="col bat">
         <h2>Батарея</h2>
-        <p class="soc" id="soc"><span class="num">–</span><small>%</small></p>
+        <p class="soc" id="soc" role="img" aria-label="Заряд невідомий"><span class="num">–</span><small>%</small></p>
         <div class="cell" id="cell" role="meter" aria-label="Заряд батареї" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
           <div class="fill" id="fill"></div>
           <i class="mark" id="markMin" title="Мінімальний заряд"></i>
@@ -935,7 +934,7 @@ const EF = (() => {
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const VERSION = '1.19';
+  const VERSION = '1.20';
   const LS_SET = 'ef-d3mp-settings', LS_HIST = 'ef-d3mp-history';
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -1008,7 +1007,8 @@ const EF = (() => {
   // The charge is drawn like the digits of an electronic clock, slightly slanted. Segments meet at the outer
   // corners along a diagonal, like a picture frame, so the corners stay square; in the middle three segments
   // meet in points. In the settings the slant can be switched off, and unlit segments can be shown faintly
-  // (off by default). The number is also kept as hidden text for screen readers.
+  // (off by default). For screen readers the whole number with its % sign is one image labelled with the
+  // charge in words, so NVDA reads it both when the mouse is over the digits and when its cursor reaches them.
   const SEG_ON = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '–': 'g' };
   const SEG = { w: 54, h: 100, t: 10.5, gap: 2.2, step: 64, slant: 0.07 };  // slant: sideways shift per unit of height
   const VIEW_KEY = 'ef-d3mp-view';
@@ -1046,10 +1046,15 @@ const EF = (() => {
     return '<svg class="seg" viewBox="0 0 ' + w.toFixed(1) + ' ' + SEG.h + '" aria-hidden="true">' + body + '</svg>';
   }
   let socShown = null;
+  // 1 відсоток, 2–4 відсотки, 5–20 відсотків, 21 відсоток…
+  const pctWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'відсоток'
+    : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'відсотки' : 'відсотків');
   function setSoc(text) {
     if (text === socShown) return;
     socShown = text;
-    $('soc').querySelector('.num').innerHTML = segDigits(text) + '<span class="sr">' + text + '</span>';
+    const el = $('soc'), n = parseInt(text, 10);
+    el.querySelector('.num').innerHTML = segDigits(text);
+    el.setAttribute('aria-label', Number.isFinite(n) ? 'Заряд ' + n + ' ' + pctWord(n) : 'Заряд невідомий');
   }
 
   /* ---------- journal ---------- */
